@@ -23,7 +23,7 @@ class OrderPaymentStatusControllerTest {
         OrderResponseDTO response = new OrderResponseDTO(
                 25L, "Juan Pérez", "PARTICULAR", "EFECTIVO", null, null,
                 null, new BigDecimal("25000"), true, OrderStatus.PREPARADO,
-                null, null, null, false, false, true);
+                null, null, null, false, false, true, null);
         when(service.updatePaidStatus(25L, true)).thenReturn(response);
 
         ResponseEntity<OrderResponseDTO> result = controller.updatePaidStatus(

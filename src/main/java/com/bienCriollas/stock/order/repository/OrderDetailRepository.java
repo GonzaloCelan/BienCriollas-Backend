@@ -8,6 +8,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import com.bienCriollas.stock.order.dto.OrderItemDTO;
+import com.bienCriollas.stock.order.enums.OrderStatus;
 import com.bienCriollas.stock.order.entity.OrderDetail;
 
 
@@ -15,7 +17,24 @@ public interface OrderDetailRepository extends JpaRepository<OrderDetail, Long> 
 
 
 
-    List<OrderDetail> findByOrderOrderId(Long orderId);
+    @Query("""
+            select new com.bienCriollas.stock.order.dto.OrderItemDTO(
+                d.order.orderId, v.varietyId, v.name, d.quantity)
+            from OrderDetail d join d.variety v
+            where d.order.orderId in :ids
+            order by d.order.orderId, d.orderDetailId
+            """)
+    List<OrderItemDTO> findItemsForOrders(@Param("ids") Collection<Long> ids);
+
+    @Query("""
+            select coalesce(sum(d.quantity), 0)
+            from OrderDetail d
+            where d.order.deliveryDate > :today
+              and d.order.status not in :excludedStatuses
+              and d.order.stockDiscounted = false
+            """)
+    long totalCommittedUnits(@Param("today") LocalDate today,
+            @Param("excludedStatuses") Collection<OrderStatus> excludedStatuses);
 
     @Query("""
             select detail.variety.varietyId,
@@ -30,7 +49,7 @@ public interface OrderDetailRepository extends JpaRepository<OrderDetail, Long> 
             """)
     List<Object[]> sumCommittedStockByVariety(
             @Param("today") LocalDate today,
-            @Param("excludedStatuses") Collection<com.bienCriollas.stock.order.enums.OrderStatus> excludedStatuses);
+            @Param("excludedStatuses") Collection<OrderStatus> excludedStatuses);
 
 
     @Query("SELECT COALESCE(SUM(detail.quantity), 0) " +

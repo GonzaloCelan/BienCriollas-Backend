@@ -193,6 +193,7 @@ public class OrderController {
     public ResponseEntity<?> getOrdersByStatus(
             @PathVariable("estado") @Parameter(description = "Estado del pedido", example = "PENDIENTE") String status,
             @RequestParam(defaultValue = "0") int page,
+            @RequestParam(name = "incluirDetalles", defaultValue = "true") boolean includeItems,
             @RequestParam(defaultValue = "10") int size
     ) {
         OrderStatus statusEnum;
@@ -202,7 +203,7 @@ public class OrderController {
             throw new InvalidOrderException("Estado inválido: " + status);
         }
 
-        return ResponseEntity.ok(orderService.getPagedOrders(statusEnum, page, size));
+        return ResponseEntity.ok(orderService.getPagedOrders(statusEnum, page, size, includeItems));
     }
 
 

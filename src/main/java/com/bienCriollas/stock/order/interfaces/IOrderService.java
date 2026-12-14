@@ -43,6 +43,8 @@ public interface IOrderService {
 
       public Page<OrderResponseDTO> getPagedOrders(OrderStatus status, int page, int size);
 
+      Page<OrderResponseDTO> getPagedOrders(OrderStatus status, int page, int size, boolean includeItems);
+
       public Page<OrderResponseDTO> getPagedOrdersByStatusAndDate(OrderStatus status, LocalDate date, int page,
             int size);
 

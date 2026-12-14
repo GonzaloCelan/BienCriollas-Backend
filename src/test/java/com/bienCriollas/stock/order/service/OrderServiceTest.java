@@ -82,7 +82,7 @@ class OrderServiceTest {
                 new BigDecimal("9000"),
                 List.of(new OrderDetailRequestDTO(2L, 6)));
 
-        when(empanadaVarietyRepository.findById(2L)).thenReturn(Optional.of(variety));
+        when(empanadaVarietyRepository.findAllById(List.of(2L))).thenReturn(List.of(variety));
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
             Order order = invocation.getArgument(0);
             order.setOrderId(10L);
@@ -116,7 +116,7 @@ class OrderServiceTest {
                 List.of(new OrderDetailRequestDTO(1L, 12)),
                 deliveryDate);
 
-        when(empanadaVarietyRepository.findById(1L)).thenReturn(Optional.of(variety));
+        when(empanadaVarietyRepository.findAllById(List.of(1L))).thenReturn(List.of(variety));
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
             Order order = invocation.getArgument(0);
             order.setOrderId(500L);
@@ -298,18 +298,13 @@ class OrderServiceTest {
     @Test
     void scheduledSummaryExcludesDeliveredOrders() {
         LocalDate today = LocalDate.now(ZoneId.of("America/Argentina/Buenos_Aires"));
-        Order pending = Order.builder().status(OrderStatus.PENDIENTE).build();
-        Order prepared = Order.builder().status(OrderStatus.PREPARADO).build();
-        Order delivered = Order.builder().status(OrderStatus.ENTREGADO).build();
-
-        when(orderRepository.findScheduledOrdersOn(today, OrderStatus.CANCELADO))
-                .thenReturn(List.of(pending, delivered));
-        when(orderRepository.findScheduledOrdersAfter(today, OrderStatus.CANCELADO))
-                .thenReturn(List.of(pending, prepared, delivered));
-        when(orderRepository.findScheduledOrdersOn(today.plusDays(1), OrderStatus.CANCELADO))
-                .thenReturn(List.of(prepared, delivered));
-        when(orderDetailRepository.sumCommittedStockByVariety(any(), any()))
-                .thenReturn(List.of());
+        var counts = org.mockito.Mockito.mock(OrderRepository.ScheduledCounts.class);
+        when(counts.getTotal()).thenReturn(3L);
+        when(counts.getForToday()).thenReturn(1L);
+        when(counts.getForTomorrow()).thenReturn(1L);
+        when(orderRepository.countScheduled(today, today.plusDays(1),
+                java.util.Set.of(OrderStatus.PENDIENTE, OrderStatus.PREPARADO))).thenReturn(counts);
+        when(orderDetailRepository.totalCommittedUnits(any(), any())).thenReturn(0L);
 
         ScheduledOrderSummaryDTO summary = orderService.getScheduledSummary();
 
@@ -359,7 +354,7 @@ class OrderServiceTest {
                 List.of(new OrderDetailRequestDTO(2L, 6)));
 
         when(orderRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(order));
-        when(empanadaVarietyRepository.findById(2L)).thenReturn(Optional.of(newVariety));
+        when(empanadaVarietyRepository.findAllById(List.of(2L))).thenReturn(List.of(newVariety));
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         OrderResponseDTO response = orderService.updateOrder(10L, request);

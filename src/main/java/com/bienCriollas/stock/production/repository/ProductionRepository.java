@@ -15,6 +15,10 @@ import jakarta.persistence.LockModeType;
 
 public interface ProductionRepository extends JpaRepository<Production, Long> {
 
+    @Override
+    @EntityGraph(attributePaths = {"variety", "recipe", "process"})
+    Page<Production> findAll(Pageable pageable);
+
     @EntityGraph(attributePaths = {"variety", "recipe", "process", "ingredients", "ingredients.ingredient"})
     @Query("SELECT DISTINCT p FROM Production p WHERE p.id = :id")
     Optional<Production> findDetailedById(@Param("id") Long id);

@@ -27,9 +27,8 @@ import com.bienCriollas.stock.stock.entity.Stock;
 import com.bienCriollas.stock.stock.exception.InvalidStockException;
 import com.bienCriollas.stock.stock.exception.StockNotFoundException;
 import com.bienCriollas.stock.stock.exception.InsufficientStockException;
-import com.bienCriollas.stock.variety.entity.EmpanadaVariety;
 import com.bienCriollas.stock.variety.exception.InactiveVarietyException;
-import com.bienCriollas.stock.variety.exception.VarietyNotFoundException;
+import com.bienCriollas.stock.variety.service.VarietyLookup;
 import com.bienCriollas.stock.waste.repository.WasteRepository;
 import com.bienCriollas.stock.stock.repository.StockRepository;
 import com.bienCriollas.stock.variety.repository.EmpanadaVarietyRepository;
@@ -63,67 +62,44 @@ public class StockService implements IStockService {
 	    sortedRequests.sort((first, second) ->
 	            Long.compare(first.varietyId(), second.varietyId()));
 
-	    for (StockDTO request : sortedRequests) {
+        List<Long> ids = sortedRequests.stream().map(StockDTO::varietyId).distinct().toList();
+        var varieties = VarietyLookup.loadRequired(empanadaVarietyRepository, ids);
+        for (Long id : ids) {
+            if (Integer.valueOf(0).equals(varieties.get(id).getActive())) {
+                throw new InactiveVarietyException(id);
+            }
+        }
 
-	        // 1) Validar variedad
-	        EmpanadaVariety variety = empanadaVarietyRepository.findById(request.varietyId())
-	                .orElseThrow(() -> new VarietyNotFoundException(request.varietyId()));
+        // Tomar los bloqueos en el mismo orden que las reservas y los ajustes.
+        Map<Long, Stock> latest = new HashMap<>();
+        for (Stock stock : stockRepository.findActiveForUpdate(ids)) {
+            latest.merge(stock.getVarietyId(), stock, (a, b) ->
+                    a.getProductionDate().isBefore(b.getProductionDate()) ? b : a);
+        }
 
-	        if (variety.getActive() != null && variety.getActive() == 0) {
-	            throw new InactiveVarietyException(request.varietyId());
-	        }
+        for (StockDTO request : sortedRequests) {
+            Stock current = latest.get(request.varietyId());
+            int available = current == null || current.getAvailableStock() == null
+                    ? 0 : current.getAvailableStock();
+            if (current != null && current.getProductionDate().equals(request.productionDate())) {
+                int total = current.getTotalStock() == null ? 0 : current.getTotalStock();
+                current.setTotalStock(total + request.totalStock());
+                current.setAvailableStock(available + request.totalStock());
+                continue;
+            }
 
-	        // 2) último stock ACTIVO para esa variedad
-	        Stock latestStock = stockRepository
-	                .findTopByVarietyIdAndActiveOrderByProductionDateDesc(request.varietyId(), 1);
+            if (current != null) current.setActive(0);
+            Stock next = Stock.builder()
+                    .varietyId(request.varietyId())
+                    .productionDate(request.productionDate())
+                    .totalStock(request.totalStock())
+                    .availableStock(available + request.totalStock())
+                    .active(1)
+                    .build();
 
-	        Integer previousAvailableStock = 0;
-
-	        if (latestStock != null) {
-
-	            // 🟢 CASO NUEVO: ya hay stock para ESA VARIEDAD y ESA FECHA
-	            if (latestStock.getProductionDate()
-	                    .equals(request.productionDate())) {
-
-	                // sumamos la producción al mismo registro
-	                Integer previousTotal = latestStock.getTotalStock() != null
-	                        ? latestStock.getTotalStock()
-	                        : 0;
-
-	                Integer previousAvailable = latestStock.getAvailableStock() != null
-	                        ? latestStock.getAvailableStock()
-	                        : 0;
-
-	                latestStock.setTotalStock(previousTotal + request.totalStock());
-	                latestStock.setAvailableStock(previousAvailable + request.totalStock());
-
-	                stockRepository.save(latestStock);
-	                // importantísimo: pasamos al siguiente del for, NO insertamos uno nuevo
-	                continue;
-	            }
-
-	            // 🟡 CASO DE SIEMPRE: último stock es de un día anterior
-	            previousAvailableStock = latestStock.getAvailableStock();
-
-	            // desactivar el anterior
-	            latestStock.setActive(0);
-	            stockRepository.save(latestStock);
-	        }
-
-	        // 3) nuevo disponible = sobrante + producción nueva (para un día nuevo)
-	        Integer newAvailableStock = previousAvailableStock + request.totalStock();
-
-	        // 4) create registro nuevo (para esa variedad y esa fecha)
-	        Stock newStock = Stock.builder()
-	                .varietyId(request.varietyId())
-	                .productionDate(request.productionDate())
-	                .totalStock(request.totalStock())
-	                .availableStock(newAvailableStock)
-	                .active(1)
-	                .build();
-
-	        stockRepository.save(newStock);
-	    }
+            // La misma variedad puede aparecer varias veces en este lote.
+            latest.put(request.varietyId(), stockRepository.save(next));
+        }
 
 	    // si todo llegó hasta acá sin excepciones, consideramos que fue OK
 	    return true;
@@ -287,7 +263,6 @@ public class StockService implements IStockService {
 		}
 
 		TreeMap<Long, Integer> changes = new TreeMap<>();
-		Map<Long, EmpanadaVariety> varieties = new HashMap<>();
 		List<EmpanadaLossDTO> validLosses = new ArrayList<>();
 
 		for (EmpanadaLossDTO loss : losses) {
@@ -298,13 +273,11 @@ public class StockService implements IStockService {
 				throw new InvalidWasteException("La cantidad perdida debe ser mayor a cero");
 			}
 
-			EmpanadaVariety variety = empanadaVarietyRepository.findById(loss.varietyId())
-					.orElseThrow(() -> new VarietyNotFoundException(loss.varietyId()));
-			varieties.put(loss.varietyId(), variety);
 			accumulateQuantity(changes, loss.varietyId(), -loss.quantity());
 			validLosses.add(loss);
 		}
 
+		var varieties = VarietyLookup.loadRequired(empanadaVarietyRepository, List.copyOf(changes.keySet()));
 		adjustAvailability(changes);
 
 		List<EmpanadaWaste> records = validLosses.stream()

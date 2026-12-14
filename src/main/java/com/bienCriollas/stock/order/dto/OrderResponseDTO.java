@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.util.List;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import com.bienCriollas.stock.order.enums.OrderStatus;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -24,8 +26,6 @@ public record OrderResponseDTO(
         @JsonProperty("createdAt") LocalDateTime createdAt,
         @JsonProperty("scheduled") Boolean scheduled,
         @JsonProperty("deliveryToday") Boolean deliveryToday,
-        @JsonProperty("stockDiscounted") Boolean stockDiscounted
-
-        )
-
-{}
+        @JsonProperty("stockDiscounted") Boolean stockDiscounted,
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @JsonProperty("detalles") List<OrderItemDTO> items) {}

@@ -3,6 +3,7 @@ package com.bienCriollas.stock.variety.controller;
 import java.util.List;
 
 import org.springframework.http.ResponseEntity;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -18,7 +19,9 @@ import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
+@Slf4j
 @RestController
 @RequestMapping("/api/v2/catalogo")
 @RequiredArgsConstructor
@@ -26,6 +29,7 @@ import lombok.RequiredArgsConstructor;
 public class CatalogController {
 
     private final IEmpanadaVarietyService empanadaVarietyService;
+    private final SimpMessagingTemplate messagingTemplate;
 
     @GetMapping
     @Operation(summary = "Obtener el catálogo", description = "Lista todas las variedades con sus precios vigentes.")
@@ -42,8 +46,14 @@ public class CatalogController {
             @PathVariable("id") Long varietyId,
             @Valid @RequestBody UpdatePriceDTO request) {
 
-        return ResponseEntity.ok(
-                empanadaVarietyService.updatePrices(varietyId, request)
-        );
+        EmpanadaVariety updated = empanadaVarietyService.updatePrices(varietyId, request);
+
+        // The transactional service has committed and evicted the cached catalog.
+        try {
+            messagingTemplate.convertAndSend("/topic/catalogo", "PRECIOS_ACTUALIZADOS");
+        } catch (RuntimeException ex) {
+            log.warn("Precios guardados, pero falló el aviso de catálogo para la variedad {}", varietyId, ex);
+        }
+        return ResponseEntity.ok(updated);
     }
 }

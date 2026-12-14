@@ -2,6 +2,8 @@ package com.bienCriollas.stock.variety.service;
 
 import java.util.List;
 
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 
 import com.bienCriollas.stock.variety.dto.UpdatePriceDTO;
@@ -19,11 +21,14 @@ public class EmpanadaVarietyService implements IEmpanadaVarietyService {
 
     private final EmpanadaVarietyRepository empanadaVarietyRepository;
 
+    @Cacheable("catalogo-empanadas")
     @Override
     public List<EmpanadaVariety> getCatalog() {
         return empanadaVarietyRepository.findByActive(1);
     }
 
+
+    @CacheEvict(value = "catalogo-empanadas", allEntries = true)
     @Override
     @Transactional
     public EmpanadaVariety updatePrices(

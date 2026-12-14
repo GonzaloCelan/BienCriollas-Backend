@@ -40,7 +40,7 @@ class OrderPaymentStatusServiceTest {
     void creationUsesExplicitPaidStatusAndDefaultsOldRequestsToPendingPayment() {
         EmpanadaVariety variety = EmpanadaVariety.builder()
                 .varietyId(1L).name("Carne").build();
-        when(varietyRepository.findById(1L)).thenReturn(Optional.of(variety));
+        when(varietyRepository.findAllById(List.of(1L))).thenReturn(List.of(variety));
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
             Order order = invocation.getArgument(0);
             order.setOrderId(order.isPagado() ? 1L : 2L);
@@ -137,7 +137,6 @@ class OrderPaymentStatusServiceTest {
                 .order(existing).variety(variety).quantity(6).build());
         when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(existing));
         when(orderRepository.findById(1L)).thenReturn(Optional.of(existing));
-        when(varietyRepository.findById(1L)).thenReturn(Optional.of(variety));
         when(orderRepository.save(existing)).thenReturn(existing);
 
         OrderResponseDTO updated = orderService.updateOrder(1L, request(true));

@@ -16,8 +16,7 @@ import jakarta.persistence.LockModeType;
 
 public interface StockRepository extends JpaRepository<Stock, Long>{
 
-	@Lock(LockModeType.PESSIMISTIC_WRITE)
-	Stock findTopByVarietyIdAndActiveOrderByProductionDateDesc(Long varietyId, int active);
+    List<Stock> findByVarietyIdInAndActive(Collection<Long> varietyIds, int active);
 
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("""

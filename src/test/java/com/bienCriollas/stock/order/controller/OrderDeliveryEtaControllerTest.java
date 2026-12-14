@@ -29,7 +29,7 @@ class OrderDeliveryEtaControllerTest {
         OrderResponseDTO response = new OrderResponseDTO(
                 2802L, "Carlos Castro", "PEDIDOS_YA", "TRANSFERENCIA", "PYA-2802", null,
                 eta, new BigDecimal("25000"), true, OrderStatus.PREPARADO,
-                null, null, null, false, false, true);
+                null, null, null, false, false, true, null);
         when(service.updateDeliveryEta(2802L, 31)).thenReturn(response);
 
         ResponseEntity<OrderResponseDTO> result = controller.updateDeliveryEta(

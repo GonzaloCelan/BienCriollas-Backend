@@ -140,7 +140,7 @@ class OrderDeliveryEtaServiceTest {
 
     private void prepareCreation() {
         EmpanadaVariety variety = EmpanadaVariety.builder().varietyId(1L).name("Carne").build();
-        when(varietyRepository.findById(1L)).thenReturn(Optional.of(variety));
+        when(varietyRepository.findAllById(List.of(1L))).thenReturn(List.of(variety));
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> {
             Order order = invocation.getArgument(0);
             order.setOrderId(10L);

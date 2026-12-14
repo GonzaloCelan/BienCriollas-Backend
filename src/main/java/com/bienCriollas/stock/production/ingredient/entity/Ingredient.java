@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 
+import org.hibernate.annotations.BatchSize;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.*;
 import lombok.*;
@@ -11,6 +12,7 @@ import com.bienCriollas.stock.production.ingredient.exception.IngredientInactive
 import com.bienCriollas.stock.production.ingredient.enums.MeasurementUnit;
 
 @Entity
+@BatchSize(size = 50)
 @Table(name = "ingredients",
         uniqueConstraints = @UniqueConstraint(name = "uk_ingredients_name", columnNames = "name"),
         indexes = @Index(name = "idx_ingredients_active_name", columnList = "active, name"))

@@ -33,6 +33,22 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     List<Order> findByStatus(OrderStatus status);
 
+    interface ScheduledCounts {
+        long getTotal();
+        long getForToday();
+        long getForTomorrow();
+    }
+
+    @Query("""
+            select count(o) as total,
+                   count(case when o.deliveryDate = :today then 1 end) as forToday,
+                   count(case when o.deliveryDate = :tomorrow then 1 end) as forTomorrow
+            from Order o
+            where o.deliveryDate >= :today and o.status in :statuses
+            """)
+    ScheduledCounts countScheduled(@Param("today") LocalDate today,
+            @Param("tomorrow") LocalDate tomorrow, @Param("statuses") Collection<OrderStatus> statuses);
+
     List<Order> findByCreationDate(LocalDate creationDate);
 
     List<Order> findByCreationDateAndStatus(LocalDate creationDate, OrderStatus status);

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 import org.springframework.data.domain.Sort;
 import org.springframework.data.domain.Page;
@@ -34,7 +35,9 @@ import com.bienCriollas.stock.order.exception.OrderNotFoundException;
 import com.bienCriollas.stock.order.entity.OrderDetail;
 import com.bienCriollas.stock.order.entity.Order;
 import com.bienCriollas.stock.variety.entity.EmpanadaVariety;
-import com.bienCriollas.stock.variety.exception.VarietyNotFoundException;
+import com.bienCriollas.stock.variety.service.VarietyLookup;
+import com.bienCriollas.stock.order.dto.OrderItemDTO;
+import com.bienCriollas.stock.stock.entity.Stock;
 
 import com.bienCriollas.stock.order.repository.OrderDetailRepository;
 import com.bienCriollas.stock.order.repository.OrderRepository;
@@ -167,13 +170,11 @@ public class OrderService implements IOrderService {
         // Agrupamos y bloqueamos todas las variedades en orden antes de descontar.
         // Así dos pedidos simultáneos nunca pisan el valor de stock del otro.
         List<OrderDetailRequestDTO> orderDetails = orderRequest.details();
-        Map<Long, EmpanadaVariety> varieties = new HashMap<>();
+        Map<Long, EmpanadaVariety> varieties = VarietyLookup.loadRequired(
+                empanadaVarietyRepository, orderDetails.stream().map(OrderDetailRequestDTO::varietyId).toList());
         TreeMap<Long, Integer> quantities = new TreeMap<>();
 
         for (OrderDetailRequestDTO det : orderDetails) {
-            EmpanadaVariety variety = empanadaVarietyRepository.findById(det.varietyId())
-                .orElseThrow(() -> new VarietyNotFoundException(det.varietyId()));
-            varieties.put(det.varietyId(), variety);
             accumulateQuantity(quantities, det.varietyId(), det.quantity());
         }
 
@@ -230,13 +231,18 @@ public class OrderService implements IOrderService {
         }
 
         Map<Long, EmpanadaVariety> newVarieties = new HashMap<>();
+        for (OrderDetail detail : order.getDetails()) {
+            newVarieties.put(detail.getVariety().getVarietyId(), detail.getVariety());
+        }
+        List<Long> missing = orderRequest.details().stream().map(OrderDetailRequestDTO::varietyId)
+                .filter(id -> !newVarieties.containsKey(id)).toList();
+        if (!missing.isEmpty()) {
+            newVarieties.putAll(VarietyLookup.loadRequired(empanadaVarietyRepository, missing));
+        }
         TreeMap<Long, Integer> previousQuantities = getOrderQuantities(order);
         TreeMap<Long, Integer> newQuantities = new TreeMap<>();
 
         for (OrderDetailRequestDTO detailRequest : orderRequest.details()) {
-            EmpanadaVariety variety = empanadaVarietyRepository.findById(detailRequest.varietyId())
-                    .orElseThrow(() -> new VarietyNotFoundException(detailRequest.varietyId()));
-            newVarieties.put(detailRequest.varietyId(), variety);
             accumulateQuantity(newQuantities, detailRequest.varietyId(), detailRequest.quantity());
         }
 
@@ -501,6 +507,12 @@ public class OrderService implements IOrderService {
     @Transactional(readOnly = true)
     public Page<OrderResponseDTO> getPagedOrders(OrderStatus status, int page, int size) {
 
+        return getPagedOrders(status, page, size, true);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<OrderResponseDTO> getPagedOrders(OrderStatus status, int page, int size, boolean includeItems) {
         // ORDEN personalizado
         Sort.TypedSort<Order> orderSort = Sort.sort(Order.class);
         Sort sort = orderSort.by(Order::getSaleType).ascending()
@@ -517,7 +529,7 @@ public class OrderService implements IOrderService {
         Page<Order> orders =
                 orderRepository.findDailyOrdersByStatus(status, today, pageable);
 
-        return orders.map(this::toDto);
+        return includeItems ? withItems(orders) : orders.map(this::toDto);
     }
 
 
@@ -541,11 +553,27 @@ public class OrderService implements IOrderService {
                 size,
                 orderSort.by(Order::getOrderId).descending());
 
-        return orderRepository.findDailyOrdersByStatus(status, date, pageable)
-                .map(this::toDto);
+        return withItems(orderRepository.findDailyOrdersByStatus(status, date, pageable));
+    }
+
+    // Paginar primero evita multiplicar filas o paginar en memoria por un join de colección.
+    private Map<Long, List<OrderItemDTO>> itemsFor(List<Order> orders) {
+        if (orders.isEmpty()) return Map.of();
+        List<Long> ids = orders.stream().map(Order::getOrderId).toList();
+        return orderDetailRepository.findItemsForOrders(ids).stream()
+                .collect(Collectors.groupingBy(OrderItemDTO::orderId));
+    }
+
+    private Page<OrderResponseDTO> withItems(Page<Order> orders) {
+        var items = itemsFor(orders.getContent());
+        return orders.map(order -> toDto(order, items.getOrDefault(order.getOrderId(), List.of())));
     }
 
     private OrderResponseDTO toDto(Order p) {
+        return toDto(p, null);
+    }
+
+    private OrderResponseDTO toDto(Order p, List<OrderItemDTO> items) {
         LocalDate currentDate = today();
         return new OrderResponseDTO(
                 p.getOrderId(),
@@ -563,7 +591,8 @@ public class OrderService implements IOrderService {
                 p.getCreatedAt(),
                 isFutureDelivery(p.getDeliveryDate(), currentDate),
                 p.getDeliveryDate() != null && p.getDeliveryDate().isEqual(currentDate),
-                !Boolean.FALSE.equals(p.getStockDiscounted())
+                !Boolean.FALSE.equals(p.getStockDiscounted()),
+                items
         );
     }
 
@@ -576,54 +605,37 @@ public class OrderService implements IOrderService {
                 ? orderRepository.findScheduledOrdersAfter(currentDate, OrderStatus.CANCELADO)
                 : orderRepository.findScheduledOrdersOn(deliveryDate, OrderStatus.CANCELADO);
 
-        return orders.stream().map(this::toDto).toList();
+        var items = itemsFor(orders);
+        return orders.stream().map(order -> toDto(order, items.getOrDefault(order.getOrderId(), List.of()))).toList();
     }
 
     @Override
     @Transactional(readOnly = true)
     public ScheduledOrderSummaryDTO getScheduledSummary() {
         LocalDate currentDate = today();
-        long forToday = orderRepository
-                .findScheduledOrdersOn(currentDate, OrderStatus.CANCELADO)
-                .stream()
-                .filter(this::isPendingOrPrepared)
-                .count();
-        long scheduled = forToday + orderRepository
-                .findScheduledOrdersAfter(currentDate, OrderStatus.CANCELADO)
-                .stream()
-                .filter(this::isPendingOrPrepared)
-                .count();
-        long forTomorrow = orderRepository
-                .findScheduledOrdersOn(currentDate.plusDays(1), OrderStatus.CANCELADO)
-                .stream()
-                .filter(this::isPendingOrPrepared)
-                .count();
-        long committedUnits = getCommittedStock().stream()
-                .mapToLong(CommittedStockDTO::committedStock)
-                .sum();
-
-        return new ScheduledOrderSummaryDTO(scheduled, forToday, forTomorrow, committedUnits);
-    }
-
-    private boolean isPendingOrPrepared(Order order) {
-        return order.getStatus() == OrderStatus.PENDIENTE
-                || order.getStatus() == OrderStatus.PREPARADO;
+        var counts = orderRepository.countScheduled(currentDate, currentDate.plusDays(1),
+                Set.of(OrderStatus.PENDIENTE, OrderStatus.PREPARADO));
+        long committedUnits = orderDetailRepository.totalCommittedUnits(
+                currentDate, Set.of(OrderStatus.CANCELADO, OrderStatus.ENTREGADO));
+        return new ScheduledOrderSummaryDTO(counts.getTotal(), counts.getForToday(),
+                counts.getForTomorrow(), committedUnits);
     }
 
     @Override
     @Transactional(readOnly = true)
     public List<CommittedStockDTO> getCommittedStock() {
-        return orderDetailRepository.sumCommittedStockByVariety(
-                        today(),
-                        Set.of(OrderStatus.CANCELADO, OrderStatus.ENTREGADO))
-                .stream()
-                .map(row -> {
+        var rows = orderDetailRepository.sumCommittedStockByVariety(
+                today(), Set.of(OrderStatus.CANCELADO, OrderStatus.ENTREGADO));
+        if (rows.isEmpty()) return List.of();
+
+        List<Long> ids = rows.stream().map(row -> ((Number) row[0]).longValue()).toList();
+        Map<Long, Long> available = stockRepository.findByVarietyIdInAndActive(ids, 1).stream()
+                .collect(Collectors.toMap(Stock::getVarietyId, stock -> stock.getAvailableStock().longValue()));
+        return rows.stream().map(row -> {
                     Long varietyId = ((Number) row[0]).longValue();
                     String varietyName = (String) row[1];
                     long committed = ((Number) row[2]).longValue();
-                    long physical = stockRepository.findByVarietyIdAndActive(varietyId, 1)
-                            .map(stock -> stock.getAvailableStock().longValue())
-                            .orElse(0L);
+                    long physical = available.getOrDefault(varietyId, 0L);
                     return new CommittedStockDTO(
                             varietyId,
                             varietyName,
