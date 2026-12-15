@@ -26,6 +26,7 @@ import com.bienCriollas.stock.order.dto.OrderDetailResponseDTO;
 import com.bienCriollas.stock.order.dto.OrderRequestDTO;
 import com.bienCriollas.stock.order.dto.OrderResponseDTO;
 import com.bienCriollas.stock.order.dto.CommittedStockDTO;
+import com.bienCriollas.stock.order.dto.ScheduledOrdersPage;
 import com.bienCriollas.stock.order.dto.ScheduledOrderSummaryDTO;
 import com.bienCriollas.stock.order.interfaces.IOrderService;
 import com.bienCriollas.stock.order.exception.OrderOperationNotAllowedException;
@@ -599,14 +600,23 @@ public class OrderService implements IOrderService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<OrderResponseDTO> getScheduledOrders(LocalDate deliveryDate) {
-        LocalDate currentDate = today();
-        List<Order> orders = deliveryDate == null
-                ? orderRepository.findScheduledOrdersAfter(currentDate, OrderStatus.CANCELADO)
-                : orderRepository.findScheduledOrdersOn(deliveryDate, OrderStatus.CANCELADO);
-
-        var items = itemsFor(orders);
-        return orders.stream().map(order -> toDto(order, items.getOrDefault(order.getOrderId(), List.of()))).toList();
+    public ScheduledOrdersPage getScheduledOrders(LocalDate deliveryDate, String customer, int page, int size) {
+        if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
+            throw new InvalidOrderException("Página inválida o tamaño fuera del rango 1 a 100");
+        }
+        String query = customer == null ? "" : customer.strip();
+        var orders = orderRepository.findScheduledPage(
+                deliveryDate == null ? today().plusDays(1) : deliveryDate,
+                deliveryDate, query, OrderStatus.CANCELADO, PageRequest.of(page, size));
+        var dates = orders.getContent().stream().map(Order::getDeliveryDate).distinct().toList();
+        var totals = new java.util.HashMap<LocalDate, ScheduledOrdersPage.DayTotals>();
+        if (!dates.isEmpty()) {
+            for (var row : orderRepository.scheduledDayTotals(dates, query, OrderStatus.CANCELADO)) {
+                totals.put(row.getDayKey(), new ScheduledOrdersPage.DayTotals(row.getOrdersCount(), row.getUnits()));
+            }
+        }
+        return new ScheduledOrdersPage(withItems(orders).getContent(), page, size,
+                orders.getTotalElements(), orders.getTotalPages(), totals);
     }
 
     @Override

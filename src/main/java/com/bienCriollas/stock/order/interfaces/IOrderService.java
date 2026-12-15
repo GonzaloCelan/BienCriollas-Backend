@@ -10,6 +10,7 @@ import com.bienCriollas.stock.income.dto.DailyIncomeDTO;
 import com.bienCriollas.stock.order.dto.OrderDetailResponseDTO;
 import com.bienCriollas.stock.order.dto.OrderRequestDTO;
 import com.bienCriollas.stock.order.dto.OrderResponseDTO;
+import com.bienCriollas.stock.order.dto.ScheduledOrdersPage;
 import com.bienCriollas.stock.order.dto.ScheduledOrderSummaryDTO;
 import com.bienCriollas.stock.order.dto.CommittedStockDTO;
 import com.bienCriollas.stock.order.enums.OrderStatus;
@@ -48,7 +49,7 @@ public interface IOrderService {
       public Page<OrderResponseDTO> getPagedOrdersByStatusAndDate(OrderStatus status, LocalDate date, int page,
             int size);
 
-      List<OrderResponseDTO> getScheduledOrders(LocalDate deliveryDate);
+      ScheduledOrdersPage getScheduledOrders(LocalDate deliveryDate, String customer, int page, int size);
 
       ScheduledOrderSummaryDTO getScheduledSummary();
 

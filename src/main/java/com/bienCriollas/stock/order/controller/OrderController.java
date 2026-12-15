@@ -21,6 +21,7 @@ import com.bienCriollas.stock.order.dto.OrderDetailResponseDTO;
 import com.bienCriollas.stock.order.dto.OrderEventDTO;
 import com.bienCriollas.stock.order.dto.OrderRequestDTO;
 import com.bienCriollas.stock.order.dto.OrderResponseDTO;
+import com.bienCriollas.stock.order.dto.ScheduledOrdersPage;
 import com.bienCriollas.stock.order.dto.ScheduledOrderSummaryDTO;
 import com.bienCriollas.stock.order.dto.CommittedStockDTO;
 import com.bienCriollas.stock.order.dto.UpdatePaymentRequestDTO;
@@ -219,11 +220,12 @@ public class OrderController {
 
     @GetMapping("/programados")
     @Operation(summary = "Listar pedidos programados", description = "Lista pedidos futuros o, si se informa fecha, los pedidos no cancelados de ese día.")
-    public ResponseEntity<List<OrderResponseDTO>> getScheduledOrders(
-            @RequestParam(required = false)
-            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
-            LocalDate fecha) {
-        return ResponseEntity.ok(orderService.getScheduledOrders(fecha));
+    public ResponseEntity<ScheduledOrdersPage> getScheduledOrders(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fecha,
+            @RequestParam(defaultValue = "") String cliente,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ResponseEntity.ok(orderService.getScheduledOrders(fecha, cliente, page, size));
     }
 
     @GetMapping("/programados/resumen")

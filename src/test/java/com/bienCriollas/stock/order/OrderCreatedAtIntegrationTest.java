@@ -293,7 +293,10 @@ class OrderCreatedAtIntegrationTest {
         assertThat(readOrders(BASE + "/por-fecha/" + today()).get(0).get("createdAt").asString())
                 .isEqualTo(current.get("createdAt").asString());
         for (String url : new String[]{BASE + "/programados", BASE + "/programados?fecha=" + futureDate}) {
-            assertThat(readOrders(url).get(0).get("createdAt").asString())
+            JsonNode page = readOrders(url);
+            assertThat(page.get("size").asInt()).isEqualTo(20);
+            assertThat(page.get("totalsByDate").get(futureDate.toString()).get("orders").asInt()).isEqualTo(1);
+            assertThat(page.get("content").get(0).get("createdAt").asString())
                     .isEqualTo(scheduled.get("createdAt").asString());
         }
     }

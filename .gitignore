@@ -32,7 +32,6 @@ build/
 ### VS Code ###
 .vscode/
 NUL
-Dockerfile
 
 ### Configuración local y secretos ###
 src/main/resources/application.properties

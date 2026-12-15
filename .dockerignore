@@ -1,0 +1,6 @@
+# Only send Maven, Java sources, migrations and the deployment configuration.
+**
+!pom.xml
+!src/main/java/**
+!src/main/resources/application.yml
+!src/main/resources/db/**

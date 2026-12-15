@@ -107,7 +107,29 @@ class OrderBatchIntegrationTest {
             assertThat(row.availableStock()).isEqualTo(-row.committedStock());
         });
         assertThat(stats.getPrepareStatementCount()).isEqualTo(2);
-        assertThat(orders.getScheduledOrders(null)).allSatisfy(order -> assertThat(order.items()).hasSize(1));
+        assertThat(orders.getScheduledOrders(null, "", 0, 20).content()).allSatisfy(order -> assertThat(order.items()).hasSize(1));
+    }
+
+    @Test
+    void scheduledPageLimitsDetailsAndKeepsFilteredDayTotals() {
+        var v = variety("Pollo");
+        var date = today.plusDays(2);
+        for (int i = 1; i <= 50; i++) add(OrderStatus.PENDIENTE, date, v, i);
+        add(OrderStatus.CANCELADO, date, v, 99);
+        add(OrderStatus.PENDIENTE, today, v, 20);
+        add(OrderStatus.PENDIENTE, date.plusDays(1), v, 4);
+        var stats = startCounting();
+        var page = orders.getScheduledOrders(date, " rUE ", 1, 20);
+        assertThat(page.totalElements()).isEqualTo(50);
+        assertThat(page.totalPages()).isEqualTo(3);
+        assertThat(page.content()).hasSize(20);
+        assertThat(page.content().get(0).items().get(0).quantity()).isEqualTo(21);
+        assertThat(page.totalsByDate().get(date).orders()).isEqualTo(50);
+        assertThat(page.totalsByDate().get(date).units()).isEqualTo(1275);
+        assertThat(stats.getPrepareStatementCount()).isEqualTo(4);
+        assertThat(orders.getScheduledOrders(date, "", 2, 20).content()).hasSize(10);
+        assertThat(orders.getScheduledOrders(null, "", 0, 100).totalElements()).isEqualTo(51);
+        assertThat(orders.getScheduledOrders(null, "%", 0, 20).content()).isEmpty();
     }
 
     @Test

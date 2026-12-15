@@ -156,26 +156,33 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
     List<Order> findDailyOrders(@Param("date") LocalDate date);
 
     @Query("""
-            select o
-            from Order o
-            where o.deliveryDate > :today
-              and o.status <> :cancelledStatus
-            order by o.deliveryDate asc, o.deliveryTime asc, o.orderId asc
+            select o from Order o
+            where o.deliveryDate >= :startDate
+              and (:exactDate is null or o.deliveryDate = :exactDate)
+              and o.status <> :cancelled
+              and (:customer = '' or locate(lower(:customer), lower(o.customer)) > 0)
+            order by o.deliveryDate, o.deliveryTime, o.orderId
             """)
-    List<Order> findScheduledOrdersAfter(
-            @Param("today") LocalDate today,
-            @Param("cancelledStatus") OrderStatus cancelledStatus);
+    Page<Order> findScheduledPage(@Param("startDate") LocalDate startDate,
+            @Param("exactDate") LocalDate exactDate, @Param("customer") String customer,
+            @Param("cancelled") OrderStatus cancelled, Pageable pageable);
+
+    interface ScheduledDayTotals {
+        LocalDate getDayKey();
+        long getOrdersCount();
+        long getUnits();
+    }
 
     @Query("""
-            select o
-            from Order o
-            where o.deliveryDate = :deliveryDate
-              and o.status <> :cancelledStatus
-            order by o.deliveryTime asc, o.orderId asc
+            select o.deliveryDate as dayKey, count(distinct o.orderId) as ordersCount,
+                   coalesce(sum(d.quantity), 0) as units
+            from Order o left join o.details d
+            where o.deliveryDate in :dates and o.status <> :cancelled
+              and (:customer = '' or locate(lower(:customer), lower(o.customer)) > 0)
+            group by o.deliveryDate
             """)
-    List<Order> findScheduledOrdersOn(
-            @Param("deliveryDate") LocalDate deliveryDate,
-            @Param("cancelledStatus") OrderStatus cancelledStatus);
+    List<ScheduledDayTotals> scheduledDayTotals(@Param("dates") Collection<LocalDate> dates,
+            @Param("customer") String customer, @Param("cancelled") OrderStatus cancelled);
 
     Page<Order> findByStatusInAndCreationDateGreaterThanEqualAndCreationDateLessThan(
             Collection<OrderStatus> statuses,
