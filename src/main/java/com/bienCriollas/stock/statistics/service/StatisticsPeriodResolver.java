@@ -3,6 +3,7 @@ package com.bienCriollas.stock.statistics.service;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
 
 import org.springframework.stereotype.Component;
 
@@ -70,6 +71,21 @@ public class StatisticsPeriodResolver {
 
     /** El módulo de estadísticas usa siempre inicio inclusivo y fin exclusivo. */
     public record DateRange(LocalDate from, LocalDate until) {
+        public DateRange previous(LocalDate today) {
+            // Los rangos desde/hasta también pueden representar meses y años completos.
+            boolean year = from.getDayOfYear() == 1 && until.equals(from.plusYears(1));
+            boolean month = from.getDayOfMonth() == 1 && until.equals(from.plusMonths(1));
+            if (year || month) {
+                LocalDate start = year ? from.minusYears(1) : from.minusMonths(1);
+                if (!today.isBefore(from) && today.isBefore(until.minusDays(1))) {
+                    LocalDate through = year ? today.minusYears(1) : today.minusMonths(1);
+                    return new DateRange(start, through.plusDays(1));
+                }
+                return new DateRange(start, from);
+            }
+            return new DateRange(from.minusDays(ChronoUnit.DAYS.between(from, until)), from);
+        }
+
         public DateRange {
             if (from == null || until == null) {
                 throw new InvalidStatisticsRangeException("Las fechas desde y hasta son obligatorias");

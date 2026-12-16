@@ -1,10 +1,12 @@
 package com.bienCriollas.stock.statistics;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.bienCriollas.stock.statistics.service.StatisticsPeriodResolver.DateRange;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -55,6 +57,7 @@ class AnnualStatisticsIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.pedidosEntregados").value(3))
                 .andExpect(jsonPath("$.empanadasVendidas").value(27))
+                .andExpect(jsonPath("$.totalVendido").value(60))
                 .andExpect(jsonPath("$.ticketPromedio").value(20))
                 .andExpect(jsonPath("$.variedadMasVendida.unidadesVendidas").value(27))
                 .andExpect(jsonPath("$.rankingVariedades[0].unidadesVendidas").value(27))
@@ -148,6 +151,51 @@ class AnnualStatisticsIntegrationTest {
     })
     void summaryRejectsMissingOrAmbiguousFilters(String query) throws Exception {
         mockMvc.perform(get(BASE + "/resumen" + query).with(admin())).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void comparesDeliveredSalesFromBothChannelsUsingDeliveryDate() throws Exception {
+        LocalDate day = LocalDate.of(2024, 3, 1);
+        sale("Año anterior", LocalDateTime.of(2023, 12, 31, 23, 59), "1000", "ENTREGADO");
+        sale("Anterior", day.minusDays(1).atTime(12, 0), "80", "ENTREGADO");
+        sale("Anterior", day.minusDays(8).atTime(12, 0), "200", "ENTREGADO");
+        sale("Particular", day.atTime(12, 0), "100", "ENTREGADO");
+        long id = sale("Programado", day.minusDays(3).atTime(12, 0), "25", "ENTREGADO");
+        jdbcTemplate.update("UPDATE pedido SET fecha_entrega = ?, tipo_venta = 'PEDIDOS_YA' WHERE id_pedido = ?", day, id);
+
+        mockMvc.perform(get(BASE + "/resumen?desde=2024-03-01&hasta=2024-03-02").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalVendido").value(125))
+                .andExpect(jsonPath("$.totalVendidoAnterior").value(80))
+                .andExpect(jsonPath("$.desdeAnterior").value("2024-02-29"))
+                .andExpect(jsonPath("$.hastaAnterior").value("2024-02-29"));
+        mockMvc.perform(get(BASE + "/resumen?periodo=ULTIMOS_7_DIAS&fecha=2024-03-01").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalVendido").value(205))
+                .andExpect(jsonPath("$.totalVendidoAnterior").value(200));
+        mockMvc.perform(get(BASE + "/resumen?periodo=MES&mes=2024-03").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalVendido").value(125))
+                .andExpect(jsonPath("$.totalVendidoAnterior").value(280));
+        mockMvc.perform(get(BASE + "/resumen?periodo=ANIO&anio=2024").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalVendido").value(405))
+                .andExpect(jsonPath("$.totalVendidoAnterior").value(1000));
+        mockMvc.perform(get(BASE + "/resumen?periodo=MES&mes=2024-05").with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalVendido").value(0))
+                .andExpect(jsonPath("$.totalVendidoAnterior").value(0));
+    }
+
+    @Test
+    void comparesOpenCalendarPeriodsThroughTheSameDay() {
+        var today = LocalDate.of(2024, 3, 30);
+        var march = new DateRange(LocalDate.of(2024, 3, 1), LocalDate.of(2024, 4, 1));
+        assertThat(march.previous(today)).isEqualTo(
+                new DateRange(LocalDate.of(2024, 2, 1), LocalDate.of(2024, 3, 1)));
+        var year = new DateRange(LocalDate.of(2024, 1, 1), LocalDate.of(2025, 1, 1));
+        assertThat(year.previous(today)).isEqualTo(
+                new DateRange(LocalDate.of(2023, 1, 1), LocalDate.of(2023, 3, 31)));
     }
 
     private long sale(String name, LocalDateTime createdAt, String amount, String state) {

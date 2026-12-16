@@ -85,16 +85,20 @@ public class StatisticsRepository {
         return jdbcTemplate.queryForObject(sql, Integer.class, start, end);
     }
 
-    public BigDecimal sumTotalSales(LocalDate start, LocalDate end) {
+    public record SalesTotals(BigDecimal current, BigDecimal previous) {}
+
+    public SalesTotals sumTotalSales(LocalDate start, LocalDate end, LocalDate previousStart, LocalDate previousEnd) {
         String sql = """
-            SELECT COALESCE(SUM(total_pedido), 0)
+            SELECT COALESCE(SUM(CASE WHEN COALESCE(fecha_entrega, fecha_pedido) >= ? THEN total_pedido END), 0),
+                   COALESCE(SUM(CASE WHEN COALESCE(fecha_entrega, fecha_pedido) < ? THEN total_pedido END), 0)
             FROM pedido
             WHERE estado = 'ENTREGADO'
               AND COALESCE(fecha_entrega, fecha_pedido) >= ?
               AND COALESCE(fecha_entrega, fecha_pedido) < ?
         """;
 
-        return jdbcTemplate.queryForObject(sql, BigDecimal.class, start, end);
+        return jdbcTemplate.queryForObject(sql, (rs, row) -> new SalesTotals(rs.getBigDecimal(1), rs.getBigDecimal(2)),
+                start, previousEnd, previousStart, end);
     }
 
     public List<StatisticsSummaryDTO.VarietyRankingDTO> getVarietyRanking(

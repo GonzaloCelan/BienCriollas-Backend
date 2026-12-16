@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneId;
 import java.util.List;
 
 import org.springframework.stereotype.Service;
@@ -73,9 +74,13 @@ public class StatisticsService implements IStatisticsService {
 
         Integer deliveredOrders = statisticsRepository.countDeliveredOrders(range.from(), range.until());
         Integer soldEmpanadas = statisticsRepository.countSoldEmpanadas(range.from(), range.until());
-        BigDecimal totalSales = statisticsRepository.sumTotalSales(range.from(), range.until());
+        DateRange previous = range.previous(LocalDate.now(ZoneId.of("America/Argentina/Buenos_Aires")));
+        // MySQL DATE admite fechas desde el año 1000.
+        boolean comparable = previous.from().getYear() >= 1000;
+        var sales = statisticsRepository.sumTotalSales(start, end,
+                comparable ? previous.from() : start, comparable ? previous.until() : start);
 
-        BigDecimal averageTicket = calculateAverageTicket(totalSales, deliveredOrders);
+        BigDecimal averageTicket = calculateAverageTicket(sales.current(), deliveredOrders);
 
         List<StatisticsSummaryDTO.VarietyRankingDTO> varietyRanking =
                 statisticsRepository.getVarietyRanking(range.from(), range.until());
@@ -102,6 +107,10 @@ public class StatisticsService implements IStatisticsService {
                 statisticsRepository.getWasteByVariety(range.from(), range.until());
 
         return new StatisticsSummaryDTO(
+                sales.current(),
+                comparable ? sales.previous() : null,
+                comparable ? previous.from() : null,
+                comparable ? previous.until().minusDays(1) : null,
                 deliveredOrders,
                 soldEmpanadas,
                 averageTicket,

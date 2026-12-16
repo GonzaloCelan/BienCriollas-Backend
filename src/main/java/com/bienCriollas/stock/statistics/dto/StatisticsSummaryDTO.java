@@ -1,11 +1,16 @@
 package com.bienCriollas.stock.statistics.dto;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 public record StatisticsSummaryDTO(
+        @JsonProperty("totalVendido") BigDecimal totalSales,
+        @JsonProperty("totalVendidoAnterior") BigDecimal previousSales,
+        @JsonProperty("desdeAnterior") LocalDate previousFrom,
+        @JsonProperty("hastaAnterior") LocalDate previousThrough,
         @JsonProperty("pedidosEntregados") Integer deliveredOrders,
         @JsonProperty("empanadasVendidas") Integer soldEmpanadas,
         @JsonProperty("ticketPromedio") BigDecimal averageTicket,
