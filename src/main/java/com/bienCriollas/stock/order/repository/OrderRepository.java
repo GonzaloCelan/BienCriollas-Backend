@@ -126,34 +126,54 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
                 @Param("hasta") LocalDate to
             );
 
-    @Query("""
-            select o
-            from Order o
-            where o.status = :status
-              and (
-                    o.deliveryDate = :orderDate
-                    or (
-                        o.creationDate = :orderDate
-                        and (o.deliveryDate is null or o.deliveryDate <= :orderDate)
-                    )
-                  )
-            """)
+    // Las ramas son disjuntas. Una entrega de hoy siempre entra por la primera,
+    // incluso si el pedido también se creó hoy. Paginar después de unir los IDs.
+    String DAILY_IDS = """
+            SELECT id_pedido FROM pedido
+            WHERE estado IN (:status) AND fecha_entrega = :orderDate
+            UNION ALL
+            SELECT id_pedido FROM pedido
+            WHERE estado IN (:status) AND fecha_pedido = :orderDate
+              AND (fecha_entrega IS NULL OR fecha_entrega < :orderDate)
+            """;
+    String DAILY_FROM = " FROM (" + DAILY_IDS + ") d JOIN pedido p ON p.id_pedido = d.id_pedido ";
+    String DAILY_PAGE = "SELECT p.*" + DAILY_FROM;
+    String DAILY_COUNT = "SELECT COUNT(*) FROM (" + DAILY_IDS + ") d";
+
+    @Query(value = DAILY_PAGE + "ORDER BY p.tipo_venta, p.hora_entrega, p.id_pedido DESC",
+            countQuery = DAILY_COUNT, nativeQuery = true)
     Page<Order> findDailyOrdersByStatus(
-            @Param("status") OrderStatus status,
+            @Param("status") String status,
             @Param("orderDate") LocalDate orderDate,
             Pageable pageable);
 
-    @Query("""
-            select o
-            from Order o
-            where o.deliveryDate = :date
-               or (
-                    o.creationDate = :date
-                    and (o.deliveryDate is null or o.deliveryDate <= :date)
-                  )
-            order by o.deliveryTime asc, o.orderId desc
-            """)
-    List<Order> findDailyOrders(@Param("date") LocalDate date);
+    @Query(value = DAILY_PAGE + "ORDER BY p.id_pedido DESC",
+            countQuery = DAILY_COUNT, nativeQuery = true)
+    Page<Order> findDailyOrdersForCashRegister(
+            @Param("status") String status,
+            @Param("orderDate") LocalDate orderDate,
+            Pageable pageable);
+
+    @Query(value = DAILY_PAGE + "ORDER BY p.hora_entrega, p.id_pedido DESC", nativeQuery = true)
+    List<Order> findDailyOrders(@Param("orderDate") LocalDate date, @Param("status") Collection<String> statuses);
+
+    interface DailyReceipts {
+        long getOrderCount();
+        BigDecimal getCash();
+        BigDecimal getTransfer();
+    }
+
+    // Contar también los pedidos de plataforma para distinguir un día sin pedidos de uno sin cobros directos.
+    @Query(value = """
+            SELECT COUNT(*) AS orderCount,
+                   COALESCE(SUM(CASE WHEN p.tipo_venta <> 'PEDIDOS_YA'
+                                      AND p.tipo_pago IN ('EFECTIVO', 'COMBINADO')
+                                     THEN p.monto_efectivo END), 0) AS cash,
+                   COALESCE(SUM(CASE WHEN p.tipo_venta <> 'PEDIDOS_YA'
+                                      AND p.tipo_pago IN ('TRANSFERENCIA', 'COMBINADO')
+                                     THEN p.monto_transferencia END), 0) AS transfer
+            """ + DAILY_FROM, nativeQuery = true)
+    DailyReceipts dailyReceipts(@Param("orderDate") LocalDate date, @Param("status") String status);
 
     @Query("""
             select o from Order o

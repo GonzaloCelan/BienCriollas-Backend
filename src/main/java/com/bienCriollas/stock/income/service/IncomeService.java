@@ -25,17 +25,20 @@ public class IncomeService {
     public IncomeSummaryDTO getSummary(LocalDate start, LocalDate end) {
         validateRange(start, end);
 
-        BigDecimal cash = normalize(
-                incomeRepository.sumDirectCash(start, end)
-        );
-
-        BigDecimal transfer = normalize(
-                incomeRepository.sumDirectTransfers(start, end)
-        );
-
-        BigDecimal estimatedPedidosYa = normalize(
-                incomeRepository.sumEstimatedPedidosYa(start, end)
-        );
+        var daily = incomeRepository.getIncomeByDay(start, end);
+        var incomeByDay = daily.stream().map(IncomeRepository.DailyIncome::amounts).toList();
+        BigDecimal cash = BigDecimal.ZERO;
+        BigDecimal transfer = BigDecimal.ZERO;
+        BigDecimal estimatedPedidosYa = BigDecimal.ZERO;
+        int directOrderCount = 0;
+        int pedidosYaOrderCount = 0;
+        for (var day : daily) {
+            cash = cash.add(day.amounts().cash());
+            transfer = transfer.add(day.amounts().transfer());
+            estimatedPedidosYa = estimatedPedidosYa.add(day.amounts().estimatedPedidosYa());
+            directOrderCount += day.directOrders();
+            pedidosYaOrderCount += day.pedidosYaOrders();
+        }
 
         BigDecimal pedidosYaSettlements = normalize(
                 incomeRepository.sumPedidosYaSettlements(start, end)
@@ -57,15 +60,6 @@ public class IncomeService {
          * NO incluye pedidosYaEstimado porque todavía está pendiente.
          */
         BigDecimal accumulatedPeriod = totalActuallyReceived;
-
-        Integer directOrderCount =
-                incomeRepository.countDirectOrders(start, end);
-
-        Integer pedidosYaOrderCount =
-                incomeRepository.countPedidosYaOrders(start, end);
-
-        List<IncomeSummaryDTO.IncomeByDayDTO> incomeByDay =
-                incomeRepository.getIncomeByDay(start, end);
 
         /*
          * Distribución del acumulado real:

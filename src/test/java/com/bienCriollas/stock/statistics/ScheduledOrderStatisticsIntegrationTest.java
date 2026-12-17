@@ -77,6 +77,31 @@ class ScheduledOrderStatisticsIntegrationTest {
                 .andExpect(jsonPath("$.clientes[0].totalAcumulado").value(150));
     }
 
+    @Test
+    void summaryCountsEachOrderOnceAcrossChannelsAndMultipleDetails() throws Exception {
+        var direct = order("Mixto", TODAY, TODAY, "65", "ENTREGADO");
+        addDetails(direct, 2);
+        addDetails(direct, 3);
+        var platform = order("Plataforma", TODAY.minusDays(2), TODAY, "35", "ENTREGADO");
+        jdbcTemplate.update("UPDATE pedido SET tipo_venta='PEDIDOS_YA', tipo_pago='TRANSFERENCIA' WHERE id_pedido=?",
+                platform);
+        order("Anterior", TODAY.minusDays(1), null, "80", "ENTREGADO");
+        order("Cancelado", TODAY, null, "100", "CANCELADO");
+
+        mockMvc.perform(get("/api/v2/estadisticas/resumen")
+                        .param("periodo", "DIA").param("fecha", TODAY.toString()).with(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalVendido").value(100))
+                .andExpect(jsonPath("$.totalVendidoAnterior").value(80))
+                .andExpect(jsonPath("$.pedidosEntregados").value(2))
+                .andExpect(jsonPath("$.empanadasVendidas").value(5))
+                .andExpect(jsonPath("$.ticketPromedio").value(50))
+                .andExpect(jsonPath("$.tiposVenta.length()").value(2))
+                .andExpect(jsonPath("$.tiposVenta[0].porcentaje").value(50))
+                .andExpect(jsonPath("$.mediosPago.length()").value(2))
+                .andExpect(jsonPath("$.mediosPago[0].porcentaje").value(50));
+    }
+
     private long order(String customer, LocalDate creationDate, LocalDate deliveryDate,
             String amount, String state) {
         jdbcTemplate.update("""

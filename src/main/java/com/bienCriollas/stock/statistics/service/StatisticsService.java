@@ -72,15 +72,18 @@ public class StatisticsService implements IStatisticsService {
     public StatisticsSummaryDTO getSummary(LocalDate start, LocalDate end) {
         DateRange range = new DateRange(start, end);
 
-        Integer deliveredOrders = statisticsRepository.countDeliveredOrders(range.from(), range.until());
-        Integer soldEmpanadas = statisticsRepository.countSoldEmpanadas(range.from(), range.until());
+        var salesByWeekday = statisticsRepository.getSalesByWeekday(start, end);
+        int deliveredOrders = salesByWeekday.stream().mapToInt(StatisticsSummaryDTO.SalesByWeekdayDTO::orderCount).sum();
+        int soldEmpanadas = salesByWeekday.stream().mapToInt(StatisticsSummaryDTO.SalesByWeekdayDTO::unitsSold).sum();
+        BigDecimal totalSales = salesByWeekday.stream().map(StatisticsSummaryDTO.SalesByWeekdayDTO::totalSales)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
         DateRange previous = range.previous(LocalDate.now(ZoneId.of("America/Argentina/Buenos_Aires")));
         // MySQL DATE admite fechas desde el año 1000.
         boolean comparable = previous.from().getYear() >= 1000;
-        var sales = statisticsRepository.sumTotalSales(start, end,
-                comparable ? previous.from() : start, comparable ? previous.until() : start);
+        BigDecimal previousSales = comparable
+                ? statisticsRepository.sumTotalSales(previous.from(), previous.until()) : null;
 
-        BigDecimal averageTicket = calculateAverageTicket(sales.current(), deliveredOrders);
+        BigDecimal averageTicket = calculateAverageTicket(totalSales, deliveredOrders);
 
         List<StatisticsSummaryDTO.VarietyRankingDTO> varietyRanking =
                 statisticsRepository.getVarietyRanking(range.from(), range.until());
@@ -94,9 +97,6 @@ public class StatisticsService implements IStatisticsService {
                                 varietyRanking.get(0).unitsSold()
                         );
 
-        List<StatisticsSummaryDTO.SalesByWeekdayDTO> salesByWeekday =
-                statisticsRepository.getSalesByWeekday(range.from(), range.until());
-
         List<StatisticsSummaryDTO.SaleTypeSummaryDTO> saleTypes =
                 statisticsRepository.getSaleTypes(range.from(), range.until());
 
@@ -107,8 +107,8 @@ public class StatisticsService implements IStatisticsService {
                 statisticsRepository.getWasteByVariety(range.from(), range.until());
 
         return new StatisticsSummaryDTO(
-                sales.current(),
-                comparable ? sales.previous() : null,
+                totalSales,
+                previousSales,
                 comparable ? previous.from() : null,
                 comparable ? previous.until().minusDays(1) : null,
                 deliveredOrders,

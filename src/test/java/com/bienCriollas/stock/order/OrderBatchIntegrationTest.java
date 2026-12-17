@@ -1,9 +1,11 @@
 package com.bienCriollas.stock.order;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.List;
 
@@ -20,6 +22,7 @@ import com.bienCriollas.stock.order.entity.OrderDetail;
 import com.bienCriollas.stock.order.enums.OrderStatus;
 import com.bienCriollas.stock.order.enums.PaymentType;
 import com.bienCriollas.stock.order.enums.SaleType;
+import com.bienCriollas.stock.order.exception.OrderNotFoundException;
 import com.bienCriollas.stock.order.interfaces.IOrderService;
 import com.bienCriollas.stock.stock.dto.StockDTO;
 import com.bienCriollas.stock.stock.entity.Stock;
@@ -48,7 +51,7 @@ class OrderBatchIntegrationTest {
         return v;
     }
 
-    private void add(OrderStatus status, LocalDate date, EmpanadaVariety v, int quantity) {
+    private Order add(OrderStatus status, LocalDate date, EmpanadaVariety v, int quantity) {
         var order = Order.builder().customer("Prueba").paymentType(PaymentType.EFECTIVO)
                 .saleType(SaleType.PARTICULAR).orderTotal(BigDecimal.TEN)
                 .cashAmount(BigDecimal.TEN).transferAmount(BigDecimal.ZERO)
@@ -56,6 +59,59 @@ class OrderBatchIntegrationTest {
                 .stockDiscounted(date == null || !date.isAfter(today)).build();
         order.getDetails().add(OrderDetail.builder().order(order).variety(v).quantity(quantity).build());
         em.persist(order);
+        return order;
+    }
+
+    @Test
+    void dailyPagesMergeScheduledAndOrdinaryOrdersBeforeSortingAndCounting() {
+        var v = variety("Carne");
+        var scheduled = add(OrderStatus.ENTREGADO, today, v, 1);
+        scheduled.setCreationDate(today.minusDays(2));
+        scheduled.setDeliveryTime(LocalTime.NOON);
+        var sameDay = add(OrderStatus.ENTREGADO, today, v, 2);
+        var ordinary = add(OrderStatus.ENTREGADO, null, v, 3);
+        var overdue = add(OrderStatus.ENTREGADO, today.minusDays(1), v, 4);
+        overdue.setDeliveryTime(LocalTime.of(18, 0));
+        add(OrderStatus.ENTREGADO, today.plusDays(1), v, 5);
+        add(OrderStatus.ENTREGADO, null, v, 6).setCreationDate(today.minusDays(1));
+        add(OrderStatus.CANCELADO, today, v, 7);
+        startCounting();
+
+        var first = orders.getPagedOrders(OrderStatus.ENTREGADO, 0, 2);
+        assertThat(first.getTotalElements()).isEqualTo(4);
+        assertThat(first.getContent()).extracting(o -> o.orderId())
+                .containsExactly(ordinary.getOrderId(), sameDay.getOrderId());
+        assertThat(orders.getPagedOrders(OrderStatus.ENTREGADO, 1, 2).getContent())
+                .extracting(o -> o.orderId()).containsExactly(scheduled.getOrderId(), overdue.getOrderId());
+        var cash = orders.getPagedOrdersByStatusAndDate(OrderStatus.ENTREGADO, today, 0, 2);
+        assertThat(cash.getTotalElements()).isEqualTo(4);
+        assertThat(cash.getContent()).extracting(o -> o.orderId())
+                .containsExactly(overdue.getOrderId(), ordinary.getOrderId());
+    }
+
+    @Test
+    void dailyReceiptsAggregateOnlySelectedDirectPaymentsWithoutLoadingOrders() {
+        var v = variety("Pollo");
+        var mixed = add(OrderStatus.ENTREGADO, today, v, 1);
+        mixed.setPaymentType(PaymentType.COMBINADO);
+        mixed.setCashAmount(new BigDecimal("3.25"));
+        mixed.setTransferAmount(new BigDecimal("6.75"));
+        add(OrderStatus.ENTREGADO, null, v, 2);
+        add(OrderStatus.ENTREGADO, today.plusDays(1), v, 3);
+        add(OrderStatus.ENTREGADO, today, v, 4).setSaleType(SaleType.PEDIDOS_YA);
+        add(OrderStatus.PREPARADO, null, v, 5).setSaleType(SaleType.PEDIDOS_YA);
+        var stats = startCounting();
+
+        var income = orders.calculateDailyIncome(today, OrderStatus.ENTREGADO);
+        assertThat(income.cashIncome()).isEqualByComparingTo("13.25");
+        assertThat(income.transferIncome()).isEqualByComparingTo("6.75");
+        assertThat(income.totalIncome()).isEqualByComparingTo("20");
+        assertThat(stats.getPrepareStatementCount()).isOne();
+        assertThat(stats.getEntityLoadCount()).isZero();
+        assertThat(orders.calculateDailyIncome(today, OrderStatus.PREPARADO).totalIncome()).isZero();
+        assertThatThrownBy(() -> orders.calculateDailyIncome(today, OrderStatus.PENDIENTE))
+                .isInstanceOf(OrderNotFoundException.class);
+        assertThat(orders.getOrdersByDate(today)).hasSize(4);
     }
 
     private Statistics startCounting() {

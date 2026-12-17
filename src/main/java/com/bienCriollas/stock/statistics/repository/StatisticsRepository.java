@@ -8,6 +8,7 @@ import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import com.bienCriollas.stock.order.repository.DeliveredOrdersSql;
 import com.bienCriollas.stock.statistics.dto.StatisticsSummaryDTO;
 
 import lombok.RequiredArgsConstructor;
@@ -22,22 +23,18 @@ public class StatisticsRepository {
         // One row per order prevents its amount/count from being multiplied by its details.
         String sql = """
                 SELECT p.id_pedido, p.nombre_cliente,
-                       COALESCE(p.fecha_entrega, p.fecha_pedido) AS fecha_comercial,
+                       p.fecha_comercial AS fecha_comercial,
                        p.total_pedido,
                        COALESCE(SUM(dp.cantidad), 0) AS total_unidades
-                FROM pedido p
+                FROM %s
                 LEFT JOIN pedido_detalle dp ON dp.id_pedido = p.id_pedido
                 WHERE p.tipo_venta = 'PARTICULAR'
-                  AND p.estado = 'ENTREGADO'
-                  AND COALESCE(p.fecha_entrega, p.fecha_pedido) >= ?
-                  AND COALESCE(p.fecha_entrega, p.fecha_pedido) < ?
-                GROUP BY p.id_pedido, p.nombre_cliente,
-                         COALESCE(p.fecha_entrega, p.fecha_pedido), p.total_pedido
-                """;
+                GROUP BY p.id_pedido, p.nombre_cliente, p.fecha_comercial, p.total_pedido
+                """.formatted(DeliveredOrdersSql.inRange("id_pedido, nombre_cliente, total_pedido, tipo_venta"));
         return jdbcTemplate.query(sql, (rs, rowNum) -> new OrderCustomerSale(
                 rs.getLong("id_pedido"), rs.getString("nombre_cliente"),
                 rs.getObject("fecha_comercial", LocalDate.class), rs.getBigDecimal("total_pedido"),
-                rs.getLong("total_unidades")), start, end);
+                rs.getLong("total_unidades")), start, end, start, end);
     }
 
     public record OrderCustomerSale(long orderId, String customer, LocalDate commercialDate,
@@ -60,45 +57,19 @@ public class StatisticsRepository {
 
     public record OrderTimeSale(LocalDateTime createdAt, BigDecimal totalSales) {}
 
-    public Integer countDeliveredOrders(LocalDate start, LocalDate end) {
+    public BigDecimal sumTotalSales(LocalDate start, LocalDate end) {
         String sql = """
-            SELECT COALESCE(COUNT(*), 0)
-            FROM pedido
-            WHERE estado = 'ENTREGADO'
-              AND COALESCE(fecha_entrega, fecha_pedido) >= ?
-              AND COALESCE(fecha_entrega, fecha_pedido) < ?
-        """;
-
-        return jdbcTemplate.queryForObject(sql, Integer.class, start, end);
-    }
-
-    public Integer countSoldEmpanadas(LocalDate start, LocalDate end) {
-        String sql = """
-            SELECT COALESCE(SUM(dp.cantidad), 0)
-            FROM pedido_detalle dp
-            INNER JOIN pedido p ON p.id_pedido = dp.id_pedido
-            WHERE p.estado = 'ENTREGADO'
-              AND COALESCE(p.fecha_entrega, p.fecha_pedido) >= ?
-              AND COALESCE(p.fecha_entrega, p.fecha_pedido) < ?
-        """;
-
-        return jdbcTemplate.queryForObject(sql, Integer.class, start, end);
-    }
-
-    public record SalesTotals(BigDecimal current, BigDecimal previous) {}
-
-    public SalesTotals sumTotalSales(LocalDate start, LocalDate end, LocalDate previousStart, LocalDate previousEnd) {
-        String sql = """
-            SELECT COALESCE(SUM(CASE WHEN COALESCE(fecha_entrega, fecha_pedido) >= ? THEN total_pedido END), 0),
-                   COALESCE(SUM(CASE WHEN COALESCE(fecha_entrega, fecha_pedido) < ? THEN total_pedido END), 0)
-            FROM pedido
-            WHERE estado = 'ENTREGADO'
-              AND COALESCE(fecha_entrega, fecha_pedido) >= ?
-              AND COALESCE(fecha_entrega, fecha_pedido) < ?
-        """;
-
-        return jdbcTemplate.queryForObject(sql, (rs, row) -> new SalesTotals(rs.getBigDecimal(1), rs.getBigDecimal(2)),
-                start, previousEnd, previousStart, end);
+                SELECT COALESCE(SUM(subtotal), 0)
+                FROM (
+                    SELECT SUM(total_pedido) AS subtotal FROM pedido
+                    WHERE estado = 'ENTREGADO' AND fecha_entrega >= ? AND fecha_entrega < ?
+                    UNION ALL
+                    SELECT SUM(total_pedido) AS subtotal FROM pedido
+                    WHERE estado = 'ENTREGADO' AND fecha_pedido >= ? AND fecha_pedido < ?
+                      AND fecha_entrega IS NULL
+                ) totales
+                """;
+        return jdbcTemplate.queryForObject(sql, BigDecimal.class, start, end, start, end);
     }
 
     public List<StatisticsSummaryDTO.VarietyRankingDTO> getVarietyRanking(
@@ -110,15 +81,12 @@ public class StatisticsRepository {
                 v.id_variedad,
                 v.nombre,
                 COALESCE(SUM(dp.cantidad), 0) AS unidades_vendidas
-            FROM pedido_detalle dp
-            INNER JOIN pedido p ON p.id_pedido = dp.id_pedido
+            FROM %s
+            INNER JOIN pedido_detalle dp ON dp.id_pedido = p.id_pedido
             INNER JOIN variedad_empanada v ON v.id_variedad = dp.id_variedad
-            WHERE p.estado = 'ENTREGADO'
-              AND COALESCE(p.fecha_entrega, p.fecha_pedido) >= ?
-              AND COALESCE(p.fecha_entrega, p.fecha_pedido) < ?
             GROUP BY v.id_variedad, v.nombre
             ORDER BY unidades_vendidas DESC
-        """;
+        """.formatted(DeliveredOrdersSql.inRange("id_pedido"));
 
         return jdbcTemplate.query(sql, (rs, rowNum) ->
                 new StatisticsSummaryDTO.VarietyRankingDTO(
@@ -126,8 +94,7 @@ public class StatisticsRepository {
                         rs.getString("nombre"),
                         rs.getInt("unidades_vendidas")
                 ),
-                start,
-                end
+                start, end, start, end
         );
     }
 
@@ -145,8 +112,8 @@ public class StatisticsRepository {
         FROM (
             SELECT
                 p.id_pedido,
-                DAYOFWEEK(COALESCE(p.fecha_entrega, p.fecha_pedido)) AS dia_semana,
-                CASE DAYOFWEEK(COALESCE(p.fecha_entrega, p.fecha_pedido))
+                DAYOFWEEK(p.fecha_comercial) AS dia_semana,
+                CASE DAYOFWEEK(p.fecha_comercial)
                     WHEN 1 THEN 'Domingo'
                     WHEN 2 THEN 'Lunes'
                     WHEN 3 THEN 'Martes'
@@ -157,21 +124,18 @@ public class StatisticsRepository {
                 END AS nombre_dia,
                 p.total_pedido,
                 COALESCE(SUM(dp.cantidad), 0) AS unidades_vendidas
-            FROM pedido p
+            FROM %s
             LEFT JOIN pedido_detalle dp ON dp.id_pedido = p.id_pedido
-            WHERE p.estado = 'ENTREGADO'
-              AND COALESCE(p.fecha_entrega, p.fecha_pedido) >= ?
-              AND COALESCE(p.fecha_entrega, p.fecha_pedido) < ?
             GROUP BY
                 p.id_pedido,
-                COALESCE(p.fecha_entrega, p.fecha_pedido),
+                p.fecha_comercial,
                 p.total_pedido
         ) t
         GROUP BY
             t.dia_semana,
             t.nombre_dia
         ORDER BY t.dia_semana
-    """;
+    """.formatted(DeliveredOrdersSql.inRange("id_pedido, total_pedido"));
 
     return jdbcTemplate.query(sql, (rs, rowNum) ->
             new StatisticsSummaryDTO.SalesByWeekdayDTO(
@@ -181,8 +145,7 @@ public class StatisticsRepository {
                     rs.getInt("unidades_vendidas"),
                     rs.getBigDecimal("total_vendido")
             ),
-            start,
-            end
+            start, end, start, end
     );
 }
     public List<StatisticsSummaryDTO.SaleTypeSummaryDTO> getSaleTypes(
@@ -193,19 +156,10 @@ public class StatisticsRepository {
             SELECT
                 p.tipo_venta,
                 COUNT(*) AS cantidad_pedidos,
-                ROUND((COUNT(*) * 100.0) / NULLIF((
-                    SELECT COUNT(*)
-                    FROM pedido p2
-                    WHERE p2.estado = 'ENTREGADO'
-                      AND COALESCE(p2.fecha_entrega, p2.fecha_pedido) >= ?
-                      AND COALESCE(p2.fecha_entrega, p2.fecha_pedido) < ?
-                ), 0), 2) AS porcentaje
-            FROM pedido p
-            WHERE p.estado = 'ENTREGADO'
-              AND COALESCE(p.fecha_entrega, p.fecha_pedido) >= ?
-              AND COALESCE(p.fecha_entrega, p.fecha_pedido) < ?
+                ROUND(COUNT(*) * 100.0 / SUM(COUNT(*)) OVER (), 2) AS porcentaje
+            FROM %s
             GROUP BY p.tipo_venta
-        """;
+        """.formatted(DeliveredOrdersSql.inRange("tipo_venta"));
 
         return jdbcTemplate.query(sql, (rs, rowNum) ->
                 new StatisticsSummaryDTO.SaleTypeSummaryDTO(
@@ -228,19 +182,10 @@ public class StatisticsRepository {
             SELECT
                 p.tipo_pago,
                 COUNT(*) AS cantidad_pedidos,
-                ROUND((COUNT(*) * 100.0) / NULLIF((
-                    SELECT COUNT(*)
-                    FROM pedido p2
-                    WHERE p2.estado = 'ENTREGADO'
-                      AND COALESCE(p2.fecha_entrega, p2.fecha_pedido) >= ?
-                      AND COALESCE(p2.fecha_entrega, p2.fecha_pedido) < ?
-                ), 0), 2) AS porcentaje
-            FROM pedido p
-            WHERE p.estado = 'ENTREGADO'
-              AND COALESCE(p.fecha_entrega, p.fecha_pedido) >= ?
-              AND COALESCE(p.fecha_entrega, p.fecha_pedido) < ?
+                ROUND(COUNT(*) * 100.0 / SUM(COUNT(*)) OVER (), 2) AS porcentaje
+            FROM %s
             GROUP BY p.tipo_pago
-        """;
+        """.formatted(DeliveredOrdersSql.inRange("tipo_pago"));
 
         return jdbcTemplate.query(sql, (rs, rowNum) ->
                 new StatisticsSummaryDTO.PaymentMethodSummaryDTO(

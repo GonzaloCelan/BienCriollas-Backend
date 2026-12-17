@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,10 +14,10 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
-import org.springframework.data.domain.Sort;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -469,7 +470,8 @@ public class OrderService implements IOrderService {
     @Transactional(readOnly = true)
     public List<OrderResponseDTO> getOrdersByDate(LocalDate startDate) {
 
-        return orderRepository.findDailyOrders(startDate).stream()
+        return orderRepository.findDailyOrders(startDate, Arrays.stream(OrderStatus.values()).map(Enum::name).toList())
+                .stream()
                 .map(this::toDto)
                 .toList();
 }
@@ -514,28 +516,19 @@ public class OrderService implements IOrderService {
     @Override
     @Transactional(readOnly = true)
     public Page<OrderResponseDTO> getPagedOrders(OrderStatus status, int page, int size, boolean includeItems) {
-        // ORDEN personalizado
-        Sort.TypedSort<Order> orderSort = Sort.sort(Order.class);
-        Sort sort = orderSort.by(Order::getSaleType).ascending()
-                .and(orderSort.by(Order::getDeliveryTime).ascending())
-                .and(orderSort.by(Order::getOrderId).descending());
+        Page<Order> orders = orderRepository.findDailyOrdersByStatus(
+                status.name(), today(), PageRequest.of(page, size));
 
-        Pageable pageable = PageRequest.of(page, size, sort);
-
-        // 🔹 solo pedidos del día (fechaCreacion = hoy)
-        LocalDate today = today();
-        // si querés zona explícita:
-        // LocalDate hoy = LocalDate.now(ZoneId.of("America/Argentina/Buenos_Aires"));
-
-        Page<Order> orders =
-                orderRepository.findDailyOrdersByStatus(status, today, pageable);
-
-        return includeItems ? withItems(orders) : orders.map(this::toDto);
+        var sort = Sort.by("saleType", "deliveryTime").and(Sort.by("orderId").descending());
+        return dailyPage(orders, sort, includeItems);
     }
 
-
-
-
+    // El SQL nativo ya ordena antes del LIMIT. Conservar los metadatos de paginación de la API.
+    private Page<OrderResponseDTO> dailyPage(Page<Order> orders, Sort sort, boolean includeItems) {
+        var result = includeItems ? withItems(orders) : orders.map(this::toDto);
+        var pageable = PageRequest.of(orders.getNumber(), orders.getSize(), sort);
+        return new PageImpl<>(result.getContent(), pageable, orders.getTotalElements());
+    }
 
     @Transactional(readOnly = true)
     public Page<OrderResponseDTO> getPagedOrdersByStatusAndDate(
@@ -548,13 +541,9 @@ public class OrderService implements IOrderService {
             date = LocalDate.now(ZoneId.of("America/Argentina/Buenos_Aires"));
         }
 
-        Sort.TypedSort<Order> orderSort = Sort.sort(Order.class);
-        Pageable pageable = PageRequest.of(
-                page,
-                size,
-                orderSort.by(Order::getOrderId).descending());
-
-        return withItems(orderRepository.findDailyOrdersByStatus(status, date, pageable));
+        var orders = orderRepository.findDailyOrdersForCashRegister(
+                status.name(), date, PageRequest.of(page, size));
+        return dailyPage(orders, Sort.by("orderId").descending(), true);
     }
 
     // Paginar primero evita multiplicar filas o paginar en memoria por un join de colección.
@@ -659,34 +648,14 @@ public class OrderService implements IOrderService {
     @Override
     public DailyIncomeDTO calculateDailyIncome(LocalDate date, OrderStatus status) {
 
-        List<Order> orders = orderRepository.findDailyOrders(date).stream()
-                .filter(order -> order.getStatus() == status)
-                .toList();
-        if(orders.isEmpty()) {
+        var receipts = orderRepository.dailyReceipts(date, status.name());
+        if (receipts.getOrderCount() == 0) {
             throw new OrderNotFoundException(
                     "No se encontraron pedidos para la fecha " + date + " y estado " + status);
         }
-
-        BigDecimal cashIncome = BigDecimal.ZERO;
-        BigDecimal transferIncome = BigDecimal.ZERO;
-        for (Order order : orders) {
-            if (order.getSaleType() == SaleType.PEDIDOS_YA) {
-                continue;
-            }
-            if (order.getPaymentType() == PaymentType.EFECTIVO
-                    || order.getPaymentType() == PaymentType.COMBINADO) {
-                cashIncome = cashIncome.add(order.getCashAmount());
-            }
-            if (order.getPaymentType() == PaymentType.TRANSFERENCIA
-                    || order.getPaymentType() == PaymentType.COMBINADO) {
-                transferIncome = transferIncome.add(
-                        order.getTransferAmount());
-            }
-        }
-
-        BigDecimal totalIncome = cashIncome.add(transferIncome);
-
-        return new DailyIncomeDTO(cashIncome, transferIncome, totalIncome);
+        BigDecimal cash = receipts.getCash();
+        BigDecimal transfer = receipts.getTransfer();
+        return new DailyIncomeDTO(cash, transfer, cash.add(transfer));
     }
 
 

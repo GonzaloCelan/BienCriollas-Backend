@@ -11,6 +11,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import com.bienCriollas.stock.income.dto.IncomeSummaryDTO;
+import com.bienCriollas.stock.order.repository.DeliveredOrdersSql;
 import com.bienCriollas.stock.income.dto.PedidosYaSettlementRequestDTO;
 
 import lombok.RequiredArgsConstructor;
@@ -25,45 +26,6 @@ public class IncomeRepository {
 
     private final JdbcTemplate jdbcTemplate;
 
-    public BigDecimal sumDirectCash(LocalDate start, LocalDate end) {
-        String sql = """
-            SELECT COALESCE(SUM(monto_efectivo), 0)
-            FROM pedido
-            WHERE estado = 'ENTREGADO'
-              AND tipo_venta = 'PARTICULAR'
-              AND COALESCE(fecha_entrega, fecha_pedido) >= ?
-              AND COALESCE(fecha_entrega, fecha_pedido) < ?
-        """;
-
-        return jdbcTemplate.queryForObject(sql, BigDecimal.class, start, end);
-    }
-
-    public BigDecimal sumDirectTransfers(LocalDate start, LocalDate end) {
-        String sql = """
-            SELECT COALESCE(SUM(monto_transferencia), 0)
-            FROM pedido
-            WHERE estado = 'ENTREGADO'
-              AND tipo_venta = 'PARTICULAR'
-              AND COALESCE(fecha_entrega, fecha_pedido) >= ?
-              AND COALESCE(fecha_entrega, fecha_pedido) < ?
-        """;
-
-        return jdbcTemplate.queryForObject(sql, BigDecimal.class, start, end);
-    }
-
-    public BigDecimal sumEstimatedPedidosYa(LocalDate start, LocalDate end) {
-        String sql = """
-            SELECT COALESCE(SUM(total_pedido), 0)
-            FROM pedido
-            WHERE estado = 'ENTREGADO'
-              AND tipo_venta = 'PEDIDOS_YA'
-              AND COALESCE(fecha_entrega, fecha_pedido) >= ?
-              AND COALESCE(fecha_entrega, fecha_pedido) < ?
-        """;
-
-        return jdbcTemplate.queryForObject(sql, BigDecimal.class, start, end);
-    }
-
     public BigDecimal sumPedidosYaSettlements(LocalDate start, LocalDate end) {
         String sql = """
             SELECT COALESCE(SUM(monto), 0)
@@ -75,39 +37,14 @@ public class IncomeRepository {
         return jdbcTemplate.queryForObject(sql, BigDecimal.class, start, end);
     }
 
-    public Integer countDirectOrders(LocalDate start, LocalDate end) {
-        String sql = """
-            SELECT COALESCE(COUNT(*), 0)
-            FROM pedido
-            WHERE estado = 'ENTREGADO'
-              AND tipo_venta = 'PARTICULAR'
-              AND COALESCE(fecha_entrega, fecha_pedido) >= ?
-              AND COALESCE(fecha_entrega, fecha_pedido) < ?
-        """;
+    public record DailyIncome(IncomeSummaryDTO.IncomeByDayDTO amounts, int directOrders, int pedidosYaOrders) {}
 
-        return jdbcTemplate.queryForObject(sql, Integer.class, start, end);
-    }
-
-    public Integer countPedidosYaOrders(LocalDate start, LocalDate end) {
-        String sql = """
-            SELECT COALESCE(COUNT(*), 0)
-            FROM pedido
-            WHERE estado = 'ENTREGADO'
-              AND tipo_venta = 'PEDIDOS_YA'
-              AND COALESCE(fecha_entrega, fecha_pedido) >= ?
-              AND COALESCE(fecha_entrega, fecha_pedido) < ?
-        """;
-
-        return jdbcTemplate.queryForObject(sql, Integer.class, start, end);
-    }
-
-    public List<IncomeSummaryDTO.IncomeByDayDTO> getIncomeByDay(
-            LocalDate start,
-            LocalDate end
-    ) {
+    public List<DailyIncome> getIncomeByDay(LocalDate start, LocalDate end) {
         String sql = """
             SELECT
-                DATE(COALESCE(fecha_entrega, fecha_pedido)) AS fecha,
+                p.fecha_comercial AS fecha,
+                COUNT(CASE WHEN tipo_venta = 'PARTICULAR' THEN 1 END) AS particulares,
+                COUNT(CASE WHEN tipo_venta = 'PEDIDOS_YA' THEN 1 END) AS pedidos_ya,
                 COALESCE(SUM(CASE
                     WHEN tipo_venta = 'PARTICULAR' THEN monto_efectivo
                     ELSE 0
@@ -125,26 +62,23 @@ public class IncomeRepository {
                     WHEN tipo_venta = 'PEDIDOS_YA' THEN total_pedido
                     ELSE 0
                 END), 0) AS total
-            FROM pedido
-            WHERE estado = 'ENTREGADO'
-              AND COALESCE(fecha_entrega, fecha_pedido) >= ?
-              AND COALESCE(fecha_entrega, fecha_pedido) < ?
-            GROUP BY DATE(COALESCE(fecha_entrega, fecha_pedido))
-            ORDER BY DATE(COALESCE(fecha_entrega, fecha_pedido))
-        """;
+            FROM %s
+            GROUP BY p.fecha_comercial
+            ORDER BY p.fecha_comercial
+        """.formatted(DeliveredOrdersSql.inRange(
+                "tipo_venta, monto_efectivo, monto_transferencia, total_pedido"));
 
-        return jdbcTemplate.query(sql, (rs, rowNum) ->
+        return jdbcTemplate.query(sql, (rs, rowNum) -> new DailyIncome(
                 new IncomeSummaryDTO.IncomeByDayDTO(
                         rs.getDate("fecha").toLocalDate(),
                         rs.getBigDecimal("efectivo"),
                         rs.getBigDecimal("transferencia"),
                         rs.getBigDecimal("pedidos_ya_estimado"),
-                        rs.getBigDecimal("total")
-                ),
-                start,
-                end
-        );
+                        rs.getBigDecimal("total")),
+                rs.getInt("particulares"), rs.getInt("pedidos_ya")),
+                start, end, start, end);
     }
+
 public List<IncomeSummaryDTO.IncomeMovementDTO> getMovements(
         LocalDate start,
         LocalDate end
@@ -153,8 +87,8 @@ public List<IncomeSummaryDTO.IncomeMovementDTO> getMovements(
         SELECT
             p.id_pedido AS id,
             p.id_pedido AS id_pedido,
-            DATE(COALESCE(p.fecha_entrega, p.fecha_pedido)) AS fecha,
-            CAST(COALESCE(p.fecha_entrega, p.fecha_pedido) AS DATETIME) AS fecha_hora,
+            DATE(p.fecha_comercial) AS fecha,
+            CAST(p.fecha_comercial AS DATETIME) AS fecha_hora,
 
             CONVERT(
                 CASE
@@ -187,10 +121,7 @@ public List<IncomeSummaryDTO.IncomeMovementDTO> getMovements(
 
             CONVERT('PEDIDO' USING utf8mb4) COLLATE utf8mb4_unicode_ci AS origen
 
-        FROM pedido p
-        WHERE p.estado = 'ENTREGADO'
-          AND COALESCE(p.fecha_entrega, p.fecha_pedido) >= ?
-          AND COALESCE(p.fecha_entrega, p.fecha_pedido) < ?
+        FROM %s
 
         UNION ALL
 
@@ -219,7 +150,8 @@ public List<IncomeSummaryDTO.IncomeMovementDTO> getMovements(
           AND l.fecha < ?
 
         ORDER BY fecha_hora DESC, id DESC
-    """;
+    """.formatted(DeliveredOrdersSql.inRange(
+            "id_pedido, nombre_cliente, tipo_venta, tipo_pago, total_pedido, monto_efectivo, monto_transferencia"));
 
     return jdbcTemplate.query(sql, (rs, rowNum) -> {
             String source = rs.getString("origen");
@@ -238,10 +170,7 @@ public List<IncomeSummaryDTO.IncomeMovementDTO> getMovements(
                     source
             );
         },
-            start,
-            end,
-            start,
-            end
+            start, end, start, end, start, end
     );
 }
 

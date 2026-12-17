@@ -13,11 +13,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import com.bienCriollas.stock.income.dto.IncomeSummaryDTO;
+import com.bienCriollas.stock.income.service.IncomeService;
 
 class IncomeRepositoryTest {
 
-    @Test
-    void attributesScheduledOrdersToTheirDeliveryDate() {
+    private JdbcTemplate createDatabase() {
         DriverManagerDataSource dataSource = new DriverManagerDataSource(
                 "jdbc:h2:mem:income-operational-date;MODE=MySQL;DB_CLOSE_DELAY=-1",
                 "sa",
@@ -39,6 +39,12 @@ class IncomeRepositoryTest {
                 )
                 """);
 
+        return jdbcTemplate;
+    }
+
+    @Test
+    void attributesScheduledOrdersToTheirDeliveryDate() {
+        var jdbcTemplate = createDatabase();
         LocalDate today = LocalDate.of(2026, 9, 13);
         insertDeliveredOrder(jdbcTemplate, new BigDecimal("100"), today, null);
         insertDeliveredOrder(jdbcTemplate, new BigDecimal("200"), today.minusDays(3), today);
@@ -46,16 +52,51 @@ class IncomeRepositoryTest {
         insertDeliveredOrder(jdbcTemplate, new BigDecimal("400"), today.minusDays(1), null);
 
         IncomeRepository repository = new IncomeRepository(jdbcTemplate);
-        BigDecimal cash = repository.sumDirectCash(today, today.plusDays(1));
-        Integer orders = repository.countDirectOrders(today, today.plusDays(1));
-        List<IncomeSummaryDTO.IncomeByDayDTO> incomeByDay =
-                repository.getIncomeByDay(today, today.plusDays(1));
+        var days = repository.getIncomeByDay(today, today.plusDays(1));
+        assertEquals(1, days.size());
+        var day = days.get(0);
+        assertEquals(2, day.directOrders());
+        assertEquals(0, day.pedidosYaOrders());
+        assertEquals(today, day.amounts().date());
+        assertEquals(0, new BigDecimal("300").compareTo(day.amounts().cash()));
+        assertEquals(0, new BigDecimal("300").compareTo(day.amounts().total()));
+    }
 
-        assertEquals(0, new BigDecimal("300").compareTo(cash));
-        assertEquals(2, orders);
-        assertEquals(1, incomeByDay.size());
-        assertEquals(today, incomeByDay.get(0).date());
-        assertEquals(0, new BigDecimal("300").compareTo(incomeByDay.get(0).total()));
+    @Test
+    void monthlySummaryCountsBothChannelsButOnlyIncludesSettledMoneyInReceipts() {
+        var jdbc = createDatabase();
+        jdbc.execute("CREATE TABLE liquidacion_pedidos_ya (fecha DATE, monto DECIMAL(12,2))");
+        jdbc.update("INSERT INTO liquidacion_pedidos_ya VALUES ('2026-09-03', 80), ('2026-10-01', 999)");
+        jdbc.update("""
+                INSERT INTO pedido (tipo_venta, monto_efectivo, monto_transferencia, total_pedido,
+                                    estado, fecha_pedido, fecha_entrega) VALUES
+                ('PARTICULAR', 10.15, 9.85, 20, 'ENTREGADO', '2026-09-01', '2026-09-01'),
+                ('PARTICULAR', 0, 30, 30, 'ENTREGADO', '2026-09-02', NULL),
+                ('PEDIDOS_YA', 0, 0, 100, 'ENTREGADO', '2026-08-31', '2026-09-02'),
+                ('PARTICULAR', 500, 0, 500, 'CANCELADO', '2026-09-01', NULL),
+                ('PEDIDOS_YA', 0, 0, 700, 'ENTREGADO', '2026-09-02', '2026-10-01')
+                """);
+        // H2 no admite CONVERT ... USING utf8mb4 del listado de movimientos.
+        var service = new IncomeService(new IncomeRepository(jdbc) {
+            @Override
+            public List<IncomeSummaryDTO.IncomeMovementDTO> getMovements(LocalDate from, LocalDate to) {
+                return List.of();
+            }
+        });
+        var start = LocalDate.of(2026, 9, 1);
+        var summary = service.getSummary(start, start.plusMonths(1));
+        assertEquals(2, summary.directOrderCount());
+        assertEquals(1, summary.pedidosYaOrderCount());
+        assertEquals(2, summary.incomeByDay().size());
+        assertEquals(0, new BigDecimal("10.15").compareTo(summary.cash()));
+        assertEquals(0, new BigDecimal("39.85").compareTo(summary.transfer()));
+        assertEquals(0, new BigDecimal("100").compareTo(summary.estimatedPedidosYa()));
+        assertEquals(0, new BigDecimal("130").compareTo(summary.totalActuallyReceived()));
+        assertEquals(summary.totalActuallyReceived(), summary.accumulatedPeriod());
+        var empty = service.getSummary(start.minusMonths(1), start);
+        assertEquals(0, empty.directOrderCount());
+        assertEquals(0, empty.pedidosYaOrderCount());
+        assertEquals(0, BigDecimal.ZERO.compareTo(empty.accumulatedPeriod()));
     }
 
     @Test
